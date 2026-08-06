@@ -1,0 +1,5 @@
+- Initial release of SyncRecord.
+- Synchronised audio recording across multiple devices.
+- Automatic calibration and inter-device distance estimation.
+- Support for cloud and local server deployments.
+- MIT Licensed and privacy-focused.
