@@ -104,7 +104,16 @@ class AcousticSettingsDialogFragment : DialogFragment() {
         val temperature = view.findViewById<EditText>(R.id.temperature)
         val preferences = requireContext().getSharedPreferences("app_settings", android.content.Context.MODE_PRIVATE)
         separation.setText(preferences.getString("separationMm", AcousticSettings.DEFAULT_SEPARATION_MM))
-        temperature.setText(preferences.getString("temperatureC", AcousticSettings.DEFAULT_TEMPERATURE_C))
+        val canEditTemperature = arguments?.getBoolean("canEditTemperature", true) ?: true
+        if (canEditTemperature) {
+            temperature.setText(preferences.getString("temperatureC", AcousticSettings.DEFAULT_TEMPERATURE_C))
+        } else {
+            temperature.visibility = android.view.View.GONE
+            view.findViewById<android.widget.TextView>(R.id.temperatureLabel).apply {
+                labelFor = android.view.View.NO_ID
+                text = "The room creator sets the temperature for all devices."
+            }
+        }
 
         val dialog = builder.setView(view)
             .setTitle("Acoustic Settings")
@@ -124,10 +133,14 @@ class AcousticSettingsDialogFragment : DialogFragment() {
                 val previous = AcousticSettings.read(preferences)
                 preferences.edit()
                     .putString("separationMm", separationMm?.toString())
-                    .putString("temperatureC", temperatureC?.toString())
+                    .apply {
+                        if (canEditTemperature) putString("temperatureC", temperatureC?.toString())
+                    }
                     .apply()
                 val updated = AcousticSettings.read(preferences)
-                if (updated != previous) SocketManager.sendAcousticSettings(updated)
+                if (updated != previous) {
+                    SocketManager.sendAcousticSettings(updated, includeTemperature = canEditTemperature)
+                }
                 dialog.dismiss()
             }
         }

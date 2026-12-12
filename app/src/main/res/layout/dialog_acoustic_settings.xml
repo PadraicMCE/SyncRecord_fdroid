@@ -21,8 +21,9 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:id="@+id/temperatureLabel"
             android:labelFor="@+id/temperature"
-            android:text="Temperature (°C)" />
+            android:text="Room temperature (°C)" />
         <EditText
             android:id="@id/temperature"
             android:layout_width="match_parent"

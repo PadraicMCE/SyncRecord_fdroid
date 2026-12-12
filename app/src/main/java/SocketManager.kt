@@ -124,9 +124,11 @@ class SocketManager(private val context: Context, private val currentInstanceCal
         }
 
         // Listener setup for the *shared* internalSocket
-        internal fun sendAcousticSettings(settings: AcousticSettings) {
+        internal fun sendAcousticSettings(settings: AcousticSettings, includeTemperature: Boolean = true) {
             // Offline edits are sent from preferences on the next connection.
-            internalSocket?.takeIf { it.connected() }?.emit("acousticSettings", settings.toJson())
+            val payload = settings.toJson()
+            if (!includeTemperature) payload.remove("temperatureC")
+            internalSocket?.takeIf { it.connected() }?.emit("acousticSettings", payload)
         }
 
         private fun initialiseSocketListeners(context: Context) {

@@ -683,7 +683,11 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
                     true
                 }
                 R.id.action_acoustic_settings -> {
-                    AcousticSettingsDialogFragment().show(supportFragmentManager, "AcousticSettings")
+                    AcousticSettingsDialogFragment().apply {
+                        arguments = android.os.Bundle().apply {
+                            putBoolean("canEditTemperature", master || !this@MainActivity::arrayToken.isInitialized)
+                        }
+                    }.show(supportFragmentManager, "AcousticSettings")
                     true
                 }
                 else -> false
@@ -848,7 +852,7 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
 
             val data = JSONObject()
             data.put("command", "Started")
-            AcousticSettings.read(sharedPreferences).toJson(data)
+            data.put("separationMm", AcousticSettings.read(sharedPreferences).separationMm)
             data.put("timedate", timedate)
             data.put("devinarray", deviceText.text.toString())
             data.put("room", room)
