@@ -1,0 +1,22 @@
+name: Notify SyncRecord server
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Trigger server submodule update
+        env:
+          GH_TOKEN: ${{ secrets.SERVER_DISPATCH_TOKEN }}
+        run: |
+          gh workflow run update-android.yml \
+            --repo PadraicMCE/SyncRecord \
+            --ref main
