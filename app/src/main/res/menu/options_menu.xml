@@ -7,7 +7,7 @@
         android:icon="@drawable/ic_settings"
         app:showAsAction="ifRoom" />
     <item
-        android:id="@+id/action_view_downloads"
-        android:title="View Downloads"
+        android:id="@+id/action_acoustic_settings"
+        android:title="Acoustic Settings"
         app:showAsAction="ifRoom" />
 </menu>

@@ -171,6 +171,17 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         // Get and load stored preferences
         sharedPreferences = getSharedPreferences("app_settings", MODE_PRIVATE)
+        // Upgrade the previous centimetre preference once.
+        sharedPreferences.getString("separationCm", null)?.let { cm ->
+            val editor = sharedPreferences.edit().remove("separationCm")
+            if (!sharedPreferences.contains("separationMm")) {
+                val mm = cm.toBigDecimalOrNull()?.movePointRight(1)
+                if (mm != null && mm.toDouble().isFinite()) {
+                    editor.putString("separationMm", mm.toPlainString())
+                }
+            }
+            editor.apply()
+        }
 
         loadSettingsFromSharedPreferences()
 
@@ -671,18 +682,10 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
                     dialog.show(supportFragmentManager, "SettingsDialog")
                     true
                 }
-                R.id.action_view_downloads -> {
-                    openDownloadsFolder()
+                R.id.action_acoustic_settings -> {
+                    AcousticSettingsDialogFragment().show(supportFragmentManager, "AcousticSettings")
                     true
                 }
-                /*
-                R.id.action_view_downloads -> { // Assuming this is your menu item ID
-                    val intent = Intent(this, DownloadsActivity::class.java)
-                    // No need to pass via Intent if DownloadsActivity will read from SharedPreferences
-                    startActivity(intent)
-                    true
-                }
-                */
                 else -> false
             }
         }
@@ -845,6 +848,7 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
 
             val data = JSONObject()
             data.put("command", "Started")
+            AcousticSettings.read(sharedPreferences).toJson(data)
             data.put("timedate", timedate)
             data.put("devinarray", deviceText.text.toString())
             data.put("room", room)
@@ -932,18 +936,15 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
     //TODO: Fix the socket address error text showing after correct connection
     // This method is called when the OK button in SettingsDialogFragment is pressed.
     override fun sendInput(inputAddress: String, serverType: ServerType) {
-        // This method is called when the OK button in SettingsDialogFragment is pressed
+        val reconnect = currentSocketAddress != inputAddress || currentServerType != serverType
         currentSocketAddress = inputAddress
         currentServerType = serverType
 
         // Save the updated settings to SharedPreferences
         saveSettingsToSharedPreferences(inputAddress, serverType)
+        Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show()
 
-        // Optional: Show a toast or update UI to confirm settings applied
-        Toast.makeText(this, "Socket Address: $inputAddress, Server Type: $serverType saved.", Toast.LENGTH_SHORT).show()
-
-        // If your SocketManager needs to reconnect with the new address, do it here
-        // For example:
+        if (!reconnect) return
         socketManager.disconnect()
         initSocketManager(currentServerType,currentSocketAddress)
     }
@@ -1114,7 +1115,9 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
     }
 
     // Saving persistent option settings
-    private fun saveSettingsToSharedPreferences(address: String, serverType: ServerType) {
+    private fun saveSettingsToSharedPreferences(
+        address: String, serverType: ServerType
+    ) {
         with (sharedPreferences.edit()) {
             putString("socket_address", address)
             putString("server_type", serverType.name) // Save enum as its name string

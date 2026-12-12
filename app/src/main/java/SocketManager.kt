@@ -93,7 +93,7 @@ class SocketManager(private val context: Context, private val currentInstanceCal
                     internalSocket?.disconnect() // Disconnect old if URI changed
                     internalSocket?.off() // Remove old listeners
                     internalSocket = IO.socket(uri, opts)
-                    initialiseSocketListeners() // Attach listeners to the new/reused socket
+                    initialiseSocketListeners(context.applicationContext)
                     Log.d("SocketManager.Companion", "New/reused socket instance for: $savedSocketAddress")
                     lastConnectedUri = savedSocketAddress // Store the successful URI format
                 } else {
@@ -124,11 +124,18 @@ class SocketManager(private val context: Context, private val currentInstanceCal
         }
 
         // Listener setup for the *shared* internalSocket
-        private fun initialiseSocketListeners() {
+        internal fun sendAcousticSettings(settings: AcousticSettings) {
+            // Offline edits are sent from preferences on the next connection.
+            internalSocket?.takeIf { it.connected() }?.emit("acousticSettings", settings.toJson())
+        }
+
+        private fun initialiseSocketListeners(context: Context) {
             // Remove previous listeners to avoid duplicates if this is called on a reused socket
             internalSocket?.off() // Remove all existing listeners attached via .on()
 
             internalSocket?.on(Socket.EVENT_CONNECT) {
+                val preferences = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+                sendAcousticSettings(AcousticSettings.read(preferences))
                 Log.d("SocketManager.Companion", "Connected to server: ${internalSocket?.id()}")
                 currentActiveCallback?.setButtonsActive()
                 currentActiveCallback?.connectionErrorMessage("")

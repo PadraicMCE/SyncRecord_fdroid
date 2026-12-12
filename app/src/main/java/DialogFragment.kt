@@ -2,6 +2,7 @@
 package app.mcevoy.syncrecordapp
 
 import android.app.Dialog
+import android.widget.EditText
 import android.os.Bundle
 import androidx.fragment.app.DialogFragment
 import androidx.appcompat.app.AlertDialog
@@ -42,7 +43,6 @@ class SettingsDialogFragment : DialogFragment() {
         val textSocketAddress: TextInputEditText = view.findViewById(R.id.textSocketAddress)
         val toggleButtonServerType: ToggleButton = view.findViewById(R.id.toggleButton)
 
-        // Retrieve initial values from arguments and set them
         arguments?.let {
             val currentAddress = it.getString(ARG_CURRENT_ADDRESS)
             // CHANGE 2: Retrieve the enum's name (String) and convert back to ServerType
@@ -69,23 +69,14 @@ class SettingsDialogFragment : DialogFragment() {
             textSocketAddress.hint = "e.g., syncrecord.eu:3000"
         }
 
-        builder.setView(view)
-            .setTitle("Socket Host Settings")
-            .setPositiveButton("OK") { dialog, id ->
-                val inputAddress = textSocketAddress.text.toString().trim()
-                val selectedServerType = if (toggleButtonServerType.isChecked) {
-                    ServerType.LOCAL
-                } else {
-                    ServerType.CLOUD
-                }
-                inputListener?.sendInput(inputAddress, selectedServerType)
-                dialog.dismiss()
+        return builder.setView(view)
+            .setTitle("Socket Address")
+            .setPositiveButton("OK") { _, _ ->
+                val server = if (toggleButtonServerType.isChecked) ServerType.LOCAL else ServerType.CLOUD
+                inputListener?.sendInput(textSocketAddress.text.toString().trim(), server)
             }
-            .setNegativeButton("Cancel") { dialog, id ->
-                dialog.dismiss()
-            }
-
-        return builder.create()
+            .setNegativeButton("Cancel", null)
+            .create()
     }
 
     override fun onAttach(context: android.content.Context) {
@@ -100,5 +91,58 @@ class SettingsDialogFragment : DialogFragment() {
     override fun onDetach() {
         super.onDetach()
         inputListener = null
+    }
+}
+
+
+
+class AcousticSettingsDialogFragment : DialogFragment() {
+    override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
+        val builder = AlertDialog.Builder(requireActivity())
+        val view = requireActivity().layoutInflater.inflate(R.layout.dialog_acoustic_settings, null)
+        val separation = view.findViewById<EditText>(R.id.separation)
+        val temperature = view.findViewById<EditText>(R.id.temperature)
+        val preferences = requireContext().getSharedPreferences("app_settings", android.content.Context.MODE_PRIVATE)
+        separation.setText(preferences.getString("separationMm", AcousticSettings.DEFAULT_SEPARATION_MM))
+        temperature.setText(preferences.getString("temperatureC", AcousticSettings.DEFAULT_TEMPERATURE_C))
+
+        val dialog = builder.setView(view)
+            .setTitle("Acoustic Settings")
+            .setPositiveButton("OK", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val separationMm = separation.readMeasurement(0.0)
+                val temperatureC = temperature.readMeasurement(-273.15)
+                if (temperatureC == -273.15) temperature.error = "Enter a temperature above −273.15 °C"
+                if (separation.error != null || temperature.error != null) {
+                    (if (separation.error != null) separation else temperature).requestFocus()
+                    return@setOnClickListener
+                }
+                val previous = AcousticSettings.read(preferences)
+                preferences.edit()
+                    .putString("separationMm", separationMm?.toString())
+                    .putString("temperatureC", temperatureC?.toString())
+                    .apply()
+                val updated = AcousticSettings.read(preferences)
+                if (updated != previous) SocketManager.sendAcousticSettings(updated)
+                dialog.dismiss()
+            }
+        }
+        return dialog
+    }
+
+    private fun EditText.readMeasurement(minimum: Double): Double? {
+        error = null
+        val input = text.toString().trim()
+        if (input.isEmpty()) return null
+        val value = input.replace(',', '.').toDoubleOrNull()
+        if (value == null || !value.isFinite() || value < minimum) {
+            error = "Enter a number of $minimum or higher"
+            return null
+        }
+        return value
     }
 }
