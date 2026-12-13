@@ -11,5 +11,5 @@ interface SocketManagerCallback {
     fun connectionErrorMessage(message: String)
     fun onDownloadReady(data: DownloadItem)
     fun onReceivedErrorMessage(data: JSONObject)
-    // REMOVE THIS LINE: fun sendInput(input: String)
+    fun onRoomDevicesChanged(ids: List<String>) {}
 }

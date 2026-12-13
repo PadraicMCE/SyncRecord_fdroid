@@ -1,0 +1,3 @@
+- Added more error handling to notify the user.
+- Added settings for defining the device microphone-speaker separation distance.
+- Added settings for defining the room temperature (impacts the propagation speed of sound).

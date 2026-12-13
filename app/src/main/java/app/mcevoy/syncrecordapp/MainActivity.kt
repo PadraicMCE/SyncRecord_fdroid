@@ -81,7 +81,10 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
     // Variables for audio recording
     private var permissions = arrayOf(Manifest.permission.RECORD_AUDIO)
     private var permissionGranted = false
-    private var isRecording = false
+    @Volatile private var isRecording = false
+    private val recordingHandler = Handler(Looper.getMainLooper())
+    private var failedRecording: String? = null
+    private var errorDialog: AlertDialog? = null
     private lateinit var audioRecord: AudioRecord
     private lateinit var recordingThread: Thread
     // Playing audio
@@ -332,6 +335,8 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
     }
 
     override fun onDestroy() {
+        errorDialog?.dismiss()
+        cancelRecording()
         super.onDestroy()
         try {
             unregisterReceiver(onDownloadComplete)
@@ -459,7 +464,11 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
             val room = data.getString("room")
             val datamaster = data.getString("master")
 
+            if (timedate == failedRecording || (command != "Start" && ::ed.isInitialized && timedate != ed)) {
+                return@runOnUiThread
+            }
             if (command == "Start") {
+                ed = timedate
                 // Start recording audio
                 calibrating = data.getInt("calibrating")
                 startRecording(timedate, room, datamaster, calibrating)
@@ -507,7 +516,7 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
                         if (calibrating == 1) sendData.put("calibrating", 1)
                         else if (calibrating == 2) sendData.put("calibrating", 2)
                         // Send message after 1 second
-                        val handler = Handler(Looper.getMainLooper())
+                        val handler = recordingHandler
                         handler.postDelayed({
                             socketManager.sendDistanceRecord(sendData)
                         }, 1000)
@@ -522,14 +531,7 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
                         sendData.put("calibrating", 0)
                         socketManager.sendDistanceRecord(sendData)
                         //
-                        val room = data.getString("room")
-                        val timedate = data.getString("timedate")
-                        val filename = "${timedate}.zip"
-                    val relativePath = "tmp/${room}/${filename}"
-                    // Get base URL for server-side
-                    val baseUrl = serverBaseUrl
-                    val fullUrl = "${baseUrl}/${relativePath}"
-                    downloadFile(fullUrl, filename)
+
                     }
                 }
             } else if (command == "PRBSPlay") {
@@ -566,7 +568,7 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
                         sendData.put("master", datamaster)
                         sendData.put("calibrating", calibrating)
                         // Send message after 1 second
-                        val handler = Handler(Looper.getMainLooper())
+                        val handler = recordingHandler
                         handler.postDelayed({
                             socketManager.sendDistanceRecord(sendData)
                         }, 1000)
@@ -580,7 +582,7 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
                         sendData.put("master", datamaster)
                         sendData.put("calibrating", calibrating)
                         // Send message after 1 second
-                        val handler = Handler(Looper.getMainLooper())
+                        val handler = recordingHandler
                         handler.postDelayed({
                             socketManager.sendDistanceRecord(sendData)
                         }, 1000)
@@ -595,7 +597,7 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
                     sendData.put("master", datamaster)
                     sendData.put("calibrating", calibrating)
                     // Send message
-                    val handler = Handler(Looper.getMainLooper())
+                    val handler = recordingHandler
                     handler.postDelayed({
                         socketManager.sendDistanceRecord(sendData)
                     }, 500)
@@ -617,12 +619,16 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
                         "Microphone array is calibrated.",
                         Toast.LENGTH_LONG
                     ).show()
-                    btnRecord.isEnabled = true
-                    btnStop.isEnabled = true
-                    btnCalibrate.isEnabled = true
-                    btnSyncRecord.isEnabled = true
+                    restoreRecordingControls()
                 }
+            } else if (command == "SyncFinished" && master) {
+                restoreRecordingControls()
+            } else if (command == "PackFinished" && master) {
+                restoreRecordingControls()
+                val filename = "$timedate.zip"
+                downloadFile("$serverBaseUrl/tmp/$room/$filename", filename)
             } else if (command == "ReadyForDownload" && master) {
+                restoreRecordingControls()
                 val room = data.getString("room")
                 val timedate = data.getString("timedate")
                     val filename = "${timedate}_sync.zip"
@@ -634,6 +640,15 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
             }
         }
     }
+    override fun onRoomDevicesChanged(ids: List<String>) {
+        runOnUiThread {
+            if (master) {
+                connectedDevices.clear()
+                connectedDevices.addAll(ids)
+            }
+        }
+    }
+
     override fun onReceivedJoinedRoom(data: JSONObject) {
         /*
         runOnUiThread {
@@ -659,15 +674,79 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
         }
     }
 
-    override fun onReceivedErrorMessage(data: JSONObject) {
-        // If an error occurs on the server.
-        // Some data might be lost.
-        val message = data.getString("message")
-        /*
-        runOnUiThread {
-            debugText.text = message
+    private fun releaseRecorder() {
+        if (!isRecording) return
+        isRecording = false
+        try {
+            audioRecord.stop()
+        } catch (error: IllegalStateException) {
+            Log.w("SyncRecord", "Recorder already stopped", error)
+        } finally {
+            audioRecord.release()
         }
-        */
+    }
+
+    private fun cancelRecording() {
+        recordingHandler.removeCallbacksAndMessages(null)
+        pendingPermissionAction = null
+        releaseRecorder()
+        activeAudioTrack?.let { track ->
+            activeAudioTrack = null
+            track.setPlaybackPositionUpdateListener(null)
+            runCatching { track.stop() }
+            track.release()
+        }
+        calibrating = 0
+        if (::readyDevices.isInitialized) readyDevices.fill(null)
+        if (::recordingDevices.isInitialized) recordingDevices.fill(null)
+        if (::stoppedDevices.isInitialized) stoppedDevices.fill(null)
+        restoreRecordingControls()
+    }
+
+    private fun restoreRecordingControls() {
+        if (master) {
+            btnStop.isEnabled = false
+            btnRecord.isEnabled = true
+            btnSyncRecord.isEnabled = true
+            btnCalibrate.isEnabled = true
+        }
+    }
+
+    override fun onReceivedErrorMessage(data: JSONObject) {
+        val message = data.optString("message").ifBlank { "Unexpected server error. Please retry." }
+        val code = data.optString("code", "UNKNOWN_ERROR")
+        Log.e("ServerError", "$code: $message")
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            val id = data.optString("timedate")
+            if (id.isNotEmpty() && ::ed.isInitialized && id != ed) return@runOnUiThread
+            if (data.optBoolean("fatal", code != "INVALID_SETTINGS")) {
+                if (id.isNotEmpty()) failedRecording = id
+                cancelRecording()
+            }
+            if (code == "ROOM_CLOSED" || data.optBoolean("joinFailed")) resetRoom()
+            errorDialog?.dismiss()
+            errorDialog = AlertDialog.Builder(this)
+                .setTitle("SyncRecord Error")
+                .setMessage(message)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+        }
+    }
+
+    private fun resetRoom() {
+        master = false
+        connectedDevices.clear()
+        roomText.text = ""
+        deviceText.text = ""
+        roomTextStatic.isVisible = false
+        devNumStatic.isVisible = false
+        btnRecord.isVisible = false
+        btnSyncRecord.isVisible = false
+        btnCalibrate.isVisible = false
+        btnStop.isVisible = false
+        btnJoin.isEnabled = true
+        btnCreate.isEnabled = true
     }
 
     //Options menu
@@ -685,7 +764,7 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
                 R.id.action_acoustic_settings -> {
                     AcousticSettingsDialogFragment().apply {
                         arguments = android.os.Bundle().apply {
-                            putBoolean("canEditTemperature", master || !this@MainActivity::arrayToken.isInitialized)
+                            putBoolean("canEditTemperature", master || btnJoin.isEnabled)
                         }
                     }.show(supportFragmentManager, "AcousticSettings")
                     true
@@ -816,13 +895,15 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
             audioRecord.startRecording()
             isRecording = true
 
+            val recorder = audioRecord
             recordingThread = Thread {
                 //writeAudioDataToFile(bufferSize)
                 val buffer = ByteArray(bufferSize)
 
-                while (isRecording) {
+                while (isRecording && recorder === audioRecord) {
                     // TODO: Additional error handling here.
-                    val read = audioRecord.read(buffer, 0, buffer.size)
+                    val read = recorder.read(buffer, 0, buffer.size)
+                    if (!isRecording || recorder !== audioRecord || read < 0) break
                     if (read > 0) {
                         totalData += buffer.size.toLong()
                         sendAudioData(buffer, timedate, room, totalData)
@@ -863,34 +944,10 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
         }
     }
     private fun stopRecording(timedate: String, room: String, datamaster: String, calibrating: Int){
-        if(isRecording){
-            isRecording = false
-            audioRecord.stop()
-            audioRecord.release()
-        }
+        releaseRecorder()
 
-        if(master) {
-            if(!btnCalibrate.isEnabled) {
-                runOnUiThread {
-                    btnCalibrate.isEnabled = true
-                }
-            }
-            if(!btnRecord.isEnabled) {
-                runOnUiThread {
-                    btnRecord.isEnabled = true
-                }
-            }
-            if(!btnSyncRecord.isEnabled) {
-                runOnUiThread {
-                    btnSyncRecord.isEnabled = true
-                }
-            }
-            if(btnStop.isEnabled) {
-                runOnUiThread {
-                    btnStop.isEnabled = false
-                }
-            }
-        }
+        // Keep start controls disabled until the server confirms the output.
+        if (master) btnStop.isEnabled = false
         val data = JSONObject()
         data.put("command","Stopped")
         data.put("timedate",timedate)
@@ -927,13 +984,12 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
 
     override fun connectionErrorMessage(message: String) {
         runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
             debugText.text = message
-        }
-        // If the disconnection happens while the device is recording -> Stop recording?
-        if(isRecording) {
-            isRecording = false
-            audioRecord.stop()
-            audioRecord.release()
+            if (message.isNotEmpty()) {
+                cancelRecording()
+                resetRoom()
+            }
         }
     }
 
@@ -1000,9 +1056,10 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
             audioTrack.setNotificationMarkerPosition(totalFrames)
             audioTrack.setPlaybackPositionUpdateListener(object : AudioTrack.OnPlaybackPositionUpdateListener {
                 override fun onMarkerReached(track: AudioTrack?) {
+                    if (track == null || track !== activeAudioTrack) return
                     try {
-                        track?.stop()
-                        track?.release()
+                        track.stop()
+                        track.release()
                     } catch (e: Exception) {
                         Log.e("AudioPlayback", "Error releasing track on marker: ${e.message}")
                     }
@@ -1133,6 +1190,7 @@ class MainActivity : AppCompatActivity(), SocketManagerCallback, SettingsDialogF
     override fun onDownloadReady(data: DownloadItem) {
         // Add download link to list
         runOnUiThread {
+            if (::ed.isInitialized && ed == data.fileName) restoreRecordingControls()
             Toast.makeText(this, "New Download Ready.", Toast.LENGTH_LONG).show()
             //debugText.text = "Download Received: ${data.fileName} Link: ${data.downloadLink}"
         }
